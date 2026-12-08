@@ -62,6 +62,14 @@ textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1p
 textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .paste .row .primary{flex:1;min-width:180px}
 .paste .hint{margin:0}
+#alarm{position:fixed;inset:0;z-index:50;background:#9a3412;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+#alarm[hidden]{display:none}
+#alarm .ic{font-size:4rem;line-height:1}
+#alarm h2{font-size:1.7rem;margin:0;color:#fff;overflow-wrap:anywhere}
+#alarm p{margin:0 0 10px;opacity:.9}
+.big{font:inherit;font-weight:700;font-size:1.1rem;border:2px solid #fff;border-radius:14px;padding:16px 20px;min-width:240px;cursor:pointer;background:transparent;color:#fff}
+.big.a{background:#fff;color:#7c2d12}
+@media (prefers-reduced-motion:no-preference){#alarm .ic{animation:rg .5s infinite alternate}@keyframes rg{from{transform:rotate(-12deg)}to{transform:rotate(12deg)}}}
 </style>
 </head>
 <body>
@@ -102,10 +110,21 @@ textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 
   <div class="bar">
     <button class="act" id="notiBtn">Bật thông báo trình duyệt</button>
+    <button class="act" id="testBtn">Thử chuông</button>
+    <button class="act" id="wlBtn">Giữ màn hình sáng: tắt</button>
     <button class="act" id="clearBtn">Xóa mục đã xong</button>
   </div>
   <p class="hint">Giữ tab này mở để được nhắc đúng giờ. Dữ liệu lưu trên trình duyệt của bạn.</p>
 </main>
+
+<div id="alarm" hidden role="alertdialog" aria-live="assertive" aria-label="Báo thức">
+  <div class="ic">⏰</div>
+  <h2 id="alTitle"></h2>
+  <p id="alSub"></p>
+  <button class="big a" id="alStop">Tắt chuông</button>
+  <button class="big" id="alSnooze">Báo lại sau 10 phút</button>
+  <button class="big" id="alDone">Đã xong</button>
+</div>
 
 <script>
 (function(){
@@ -188,12 +207,13 @@ textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     var fired=false;
     tasks.forEach(function(t){
       if(!t.done&&!t.notified&&t.at<=Date.now()){
-        t.notified=true;fired=true;
+        t.notified=true;fired=true;ringing.push(t);
         try{if("Notification" in window&&Notification.permission==="granted")new Notification("Đến giờ rồi",{body:t.text});}catch(e){}
       }
     });
-    if(fired){beep();save();}
-    render();
+    if(fired){showAlarm();save();}
+    var key=Math.floor(Date.now()/10000);
+    if(fired||key!==lastKey){lastKey=key;render();}
   }
 
   $("notiBtn").addEventListener("click",function(){
@@ -297,7 +317,76 @@ textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     input.value="";
   });
 
-  tick();setInterval(tick,10000);
+  var ringing=[],ctx=null,ringTimer=null,ringCount=0,lastKey=0,wl=null,wantWL=false;
+  function audio(){
+    try{
+      var C=window.AudioContext||window.webkitAudioContext;
+      if(!ctx)ctx=new C();
+      if(ctx.state==="suspended")ctx.resume();
+    }catch(e){}
+    return ctx;
+  }
+  document.addEventListener("pointerdown",audio);
+  function ringOnce(){
+    var c=audio();
+    if(c){
+      [0,0.22,0.44].forEach(function(d){
+        var o=c.createOscillator(),g=c.createGain(),t0=c.currentTime+d;
+        o.type="square";o.frequency.value=1040;o.connect(g);g.connect(c.destination);
+        g.gain.setValueAtTime(0.0001,t0);
+        g.gain.exponentialRampToValueAtTime(0.35,t0+0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001,t0+0.16);
+        o.start(t0);o.stop(t0+0.18);
+      });
+    }
+    try{if(navigator.vibrate)navigator.vibrate([300,150,300,150,300]);}catch(e){}
+    ringCount++;
+    if(ringCount>=60){clearInterval(ringTimer);ringTimer=null;}
+  }
+  function showAlarm(){
+    $("alTitle").textContent=ringing.map(function(t){return t.text}).join("; ");
+    var f=ringing[0];
+    $("alSub").textContent=f&&f.dl?"Hạn chót "+fmt(f.dl):(f?"Đến giờ "+fmt(f.at):"");
+    $("alarm").hidden=false;
+    if(!ringTimer){ringCount=0;ringOnce();ringTimer=setInterval(ringOnce,1500);}
+  }
+  function stopRing(){
+    clearInterval(ringTimer);ringTimer=null;
+    try{if(navigator.vibrate)navigator.vibrate(0);}catch(e){}
+    $("alarm").hidden=true;
+  }
+  $("alStop").addEventListener("click",function(){ringing=[];stopRing();render();});
+  $("alSnooze").addEventListener("click",function(){
+    var rs=ringing;ringing=[];stopRing();
+    rs.forEach(function(t){t.at=Date.now()+600000;t.notified=false;});
+    save();render();
+  });
+  $("alDone").addEventListener("click",function(){
+    var rs=ringing;ringing=[];stopRing();
+    rs.forEach(function(t){t.done=true;});
+    save();render();
+  });
+  $("testBtn").addEventListener("click",function(){
+    ringing=[{text:"Thử chuông báo thức",at:Date.now()}];showAlarm();
+  });
+  async function wlOn(){
+    try{
+      wl=await navigator.wakeLock.request("screen");
+      wl.addEventListener("release",function(){wl=null;});
+      wantWL=true;$("wlBtn").textContent="Giữ màn hình sáng: bật";
+    }catch(e){wantWL=false;$("wlBtn").textContent="Máy không hỗ trợ giữ sáng";}
+  }
+  $("wlBtn").addEventListener("click",function(){
+    if(wantWL){
+      wantWL=false;try{if(wl)wl.release();}catch(e){}
+      $("wlBtn").textContent="Giữ màn hình sáng: tắt";
+    }else{wlOn();}
+  });
+  document.addEventListener("visibilitychange",function(){
+    if(wantWL&&!wl&&document.visibilityState==="visible")wlOn();
+  });
+
+  tick();setInterval(tick,1000);
 })();
 </script>
 <script>
