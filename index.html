@@ -87,6 +87,8 @@ textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
       <textarea id="paste" rows="5" placeholder="Dán tin nhắn công việc vào đây. Ví dụ: Anh nhớ nộp báo cáo quý trước 17h ngày 15/12 nhé." aria-label="Tin nhắn hoặc nội dung tệp"></textarea>
       <div class="row">
         <button class="chip" id="fileBtn">Tải tệp văn bản</button>
+        <button class="chip" id="imgBtn">Chọn ảnh</button>
+        <input type="file" id="img" accept="image/*" hidden>
         <input type="file" id="file" accept=".txt,.md,.csv,.json,.eml,.log,text/*" hidden>
         <button class="primary" id="scanBtn">Tìm việc và đặt nhắc</button>
       </div>
@@ -264,6 +266,35 @@ textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     save();render();
     msg.textContent="Đã đặt "+n+" nhắc việc, mỗi việc nhắc trước hạn 24 giờ."+(soonN?" "+soonN+" việc còn dưới 24 giờ nên nhắc ngay.":"")+(res.ai?"":" Mình đọc theo mẫu ngày/giờ cơ bản, hãy kiểm tra lại các mục vừa thêm.");
     $("paste").value="";
+  });
+
+  function loadTess(){
+    return new Promise(function(res,rej){
+      if(window.Tesseract)return res();
+      var s=document.createElement("script");
+      s.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+      s.onload=res;s.onerror=function(){rej(new Error("load"));};
+      document.head.appendChild(s);
+    });
+  }
+  $("imgBtn").addEventListener("click",function(){$("img").click();});
+  $("img").addEventListener("change",async function(){
+    var f=this.files&&this.files[0],input=this,msg=$("msg");
+    if(!f)return;
+    try{
+      msg.textContent="Đang tải công cụ đọc chữ...";
+      await loadTess();
+      var r=await Tesseract.recognize(f,"vie",{logger:function(m){
+        if(m.status==="recognizing text")msg.textContent="Đang đọc ảnh... "+Math.round(m.progress*100)+"%";
+        else if(String(m.status).indexOf("loading")===0)msg.textContent="Đang tải dữ liệu tiếng Việt, lần đầu sẽ hơi lâu...";
+      }});
+      var t=(r.data.text||"").trim().replace(/\n(?!\n)/g," ");
+      if(!t){msg.textContent="Không đọc được chữ nào trong ảnh. Hãy thử ảnh rõ hơn hoặc dán chữ vào ô.";}
+      else{$("paste").value=t;msg.textContent="Đã đọc ảnh. Hãy kiểm tra và sửa chữ nếu sai, rồi bấm Tìm việc và đặt nhắc.";}
+    }catch(e){
+      msg.textContent="Không đọc được ảnh. Lần đầu cần có mạng, bạn thử lại hoặc dán chữ vào ô.";
+    }
+    input.value="";
   });
 
   tick();setInterval(tick,10000);
